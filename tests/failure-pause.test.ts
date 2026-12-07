@@ -145,6 +145,7 @@ describe("a session that cannot host a review", () => {
 		// The reason still reaches the operator: silence would look like a working
 		// second opinion that simply had nothing to say.
 		expect(target.runtime.snapshot().lastFailure?.reason).toBe(UNAVAILABLE.reason);
+		expect(target.runtime.snapshot().recentReviews?.[0]?.reason).toBe(UNAVAILABLE.reason);
 
 		target.due();
 		expect(target.runtime.shouldReview(2)).toBe(true);

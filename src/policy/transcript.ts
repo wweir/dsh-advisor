@@ -451,8 +451,8 @@ export function isCompactionCheckpoint(event: SessionEvent): boolean {
 	if (event.type !== "user/message") return false;
 	// Merge-extensible source map: an unknown kind is read structurally rather
 	// than through a type this package does not depend on.
-	const source = event.data.source as { kind?: unknown };
-	return source.kind === "compact-checkpoint";
+	const source = event.data.source as { kind?: unknown } | undefined;
+	return source?.kind === "compact-checkpoint";
 }
 
 /** The compaction identity a checkpoint message carries, when it names one. */

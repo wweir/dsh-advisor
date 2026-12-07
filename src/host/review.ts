@@ -511,9 +511,10 @@ export async function runReview(
 		// The advise call concludes the review; waiting for quiescence afterwards
 		// would only let the child keep reading. Disposal below stops it.
 		await Promise.race([child.whenIdle(), advised, cancelling]);
+		const events = child.session.snapshotEvents();
 		const usage: ReviewUsage = {
 			durationMs: Date.now() - startedAt,
-			...summarizeReviewUsage(child.session.snapshotEvents()),
+			...summarizeReviewUsage(events),
 		};
 		if (cancelledByOwner) {
 			// Teardown cancels the review it owns; that says nothing about whether
@@ -537,7 +538,7 @@ export async function runReview(
 			// child's turn actually completed: a turn that died on an error or a block
 			// never reviewed anything, and reporting it as silence would count a broken
 			// review as a successful one.
-			const work = foldConsumedWork(child.session.snapshotEvents());
+			const work = foldConsumedWork(events);
 			const reason = work.end?.data.reason;
 			if (reason === undefined) {
 				// No turn ever closed over the enqueued prompt. A cancel that takes the
@@ -567,14 +568,15 @@ export async function runReview(
 			handle === undefined
 				? undefined
 				: { durationMs: Date.now() - startedAt, ...summarizeReviewUsage(handle.agent.session.snapshotEvents()) };
+		const usageField = usage === undefined ? {} : { usage };
 		// An abort surfaces as a thrown AbortError, and only the owner aborts early
 		// enough to throw here — the deadline is reported above.
-		if (cancelledByOwner) return { kind: "cancelled", reason, ...(usage ?? {}) };
+		if (cancelledByOwner) return { kind: "cancelled", reason, ...usageField };
 		// A deployment that cannot host a review is not a broken route: reporting it as
 		// `failed` would pause automatic review behind a condition no retry clears, and
 		// would hide the one reason the operator can act on.
-		if (error instanceof ReviewUnavailableError) return { kind: "unavailable", reason, ...(usage ?? {}) };
-		return { kind: "failed", reason, ...(usage ?? {}) };
+		if (error instanceof ReviewUnavailableError) return { kind: "unavailable", reason, ...usageField };
+		return { kind: "failed", reason, ...usageField };
 	} finally {
 		finished = true;
 		if (nudge !== undefined) clearTimeout(nudge);

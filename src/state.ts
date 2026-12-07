@@ -92,7 +92,6 @@ export const FAILURE_PAUSE_MAX_MS = 30 * 60_000;
 
 /** Delivered-finding table bound, in memory and in the sidecar. */
 const DEDUPE_CAPACITY = 4_096;
-const PERSISTED_DEDUPE_LIMIT = DEDUPE_CAPACITY;
 
 interface PendingAdvice {
 	advice: AcceptedReviewAdvice;
@@ -313,7 +312,7 @@ export class AdvisorRuntime {
 			followUpsUsed: this.followUpsUsed,
 			failureStreak: this.failureStreak,
 			...(this.lastFailure === undefined ? {} : { lastFailure: this.lastFailure }),
-			dedupe: this.dedupe.exportNewestEntries(PERSISTED_DEDUPE_LIMIT),
+			dedupe: this.dedupe.exportNewestEntries(DEDUPE_CAPACITY),
 			mutes: this.mutes.list().map((entry) => ({ ...entry })),
 			pending: this.pending.entriesInOrder().map((entry) => ({
 				key: entry.key,
@@ -731,7 +730,7 @@ export class AdvisorRuntime {
 						note: outcome.advice.note,
 					}
 				: {}),
-			...(outcome.kind === "failed" || outcome.kind === "cancelled"
+			...(outcome.kind === "failed" || outcome.kind === "cancelled" || outcome.kind === "unavailable"
 				? { reason: outcome.reason }
 				: {}),
 			usage,
