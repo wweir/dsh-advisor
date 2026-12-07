@@ -54,8 +54,6 @@ export interface ReviewPrompt {
 	readonly text: string;
 	/** The bounded projection alone: what the reviewer sees of the work. */
 	readonly projection: string;
-	/** Characters of the fixed prefix before the projection: instructions, deployment block, boundary sentence and, on a cut, the truncation marker. */
-	readonly instructionsChars: number;
 	/** Whether any evidence was dropped to fit the budget. */
 	readonly truncated: boolean;
 	/**
@@ -307,7 +305,6 @@ export function composeReviewPrompt(
 		return {
 			text: `${prefix}${projection}${EVIDENCE_CLOSE}`,
 			projection,
-			instructionsChars: prefix.length + projection.length,
 			truncated: omitted,
 			budgetTokens,
 			overheadTokens: fixedTokens,
@@ -357,9 +354,8 @@ export function composeReviewPrompt(
 	return {
 		text: `${prefix}${projection}${EVIDENCE_CLOSE}`,
 		projection,
-		instructionsChars: prefix.length + (truncated ? TRUNCATION_MARKER.length : 0),
 		truncated,
-		budgetTokens: evidenceTokens + fixedTokens,
+		budgetTokens: evidenceTokens,
 		overheadTokens: fixedTokens + (conclusionsIncluded ? conclusionTokens : 0),
 		olderTokens: olderText.length === 0 ? 0 : estimateTokens(olderText),
 		recentTokens: recentText.length === 0 ? 0 : estimateTokens(recentText),

@@ -94,7 +94,7 @@ export const RECENT_NOTE_LIMIT = 8;
 const RECORDED_NOTE_CHARS = 400;
 
 /** Bounds a note by code points: a UTF-16 slice can cut a surrogate pair in half. */
-function recordedNote(note: string): string {
+export function recordedNote(note: string): string {
 	const characters = Array.from(note);
 	return characters.length <= RECORDED_NOTE_CHARS
 		? note
@@ -283,12 +283,10 @@ export function isNoteRecord(value: unknown): value is NoteRecord {
 		isTurn(record["turn"]) &&
 		isCount(record["at"]) &&
 		(record["severity"] === "nit" || record["severity"] === "concern" || record["severity"] === "blocker") &&
-		typeof record["note"] === "string"
+		typeof record["note"] === "string" &&
+		isOptionalText(record["tag"])
 	);
 }
-
-/** Characters of each end of the compiled prompt the tab previews. */
-export const CONTEXT_PREVIEW_CHARS = 2_000;
 
 /**
  * The compiled review prompt the reviewer model actually received, described
@@ -297,21 +295,8 @@ export const CONTEXT_PREVIEW_CHARS = 2_000;
  * truncation is what makes that difference legible.
  */
 export interface ReviewContextMeta {
-	/**
-	 * Identity of the review this prompt belongs to (its recording time).
-	 *
-	 * Sizes alone are NOT an identity: a truncated projection always fills the
-	 * same budget, so two successive reviews can report identical character and
-	 * token counts while carrying different text. The page keys its cached full
-	 * prompt on this, not on the shapes it displays.
-	 */
-	readonly recordedAt?: number;
 	/** Characters in the full prompt. */
 	readonly promptChars: number;
-	/** Characters in the projection part alone. */
-	readonly projectionChars: number;
-	/** Characters of the fixed prefix before the projection (instructions, deployment block, boundary sentence, truncation marker). */
-	readonly instructionsChars: number;
 	/** Token estimate for the full prompt (the estimator the bound used). */
 	readonly estimatedTokens: number;
 	/** Whether evidence was dropped to fit the context budget (either zone). */
@@ -338,16 +323,10 @@ export interface ReviewContextMeta {
 	readonly outputReserve?: number;
 	/** The reviewer model's window, when the route advertised one. */
 	readonly windowTokens?: number;
-	/** First preview chunk of the projection. */
-	readonly head: string;
-	/** Last preview chunk of the projection (when the text is longer than head). */
-	readonly tail: string;
 }
 
 export interface ReviewPromptParts {
 	readonly text: string;
-	readonly projection: string;
-	readonly instructionsChars: number;
 	/** Whether the composer dropped evidence to fit the budget (either zone). */
 	readonly truncated: boolean;
 	/** Whether the new-work zone was projected whole; false means the oldest of it was cut. */
@@ -371,18 +350,13 @@ export interface ReviewPromptCapacity {
 	readonly windowTokens?: number;
 }
 
-/** Describes one composed prompt for the page tab, keeping only bounded previews. */
+/** Describes one composed prompt for the page tab. */
 export function toReviewContextMeta(
 	prompt: ReviewPromptParts,
-	recordedAt: number,
-	previewChars = CONTEXT_PREVIEW_CHARS,
 	capacity?: ReviewPromptCapacity,
 ): ReviewContextMeta {
 	return {
-		recordedAt,
 		promptChars: prompt.text.length,
-		projectionChars: prompt.projection.length,
-		instructionsChars: prompt.instructionsChars,
 		estimatedTokens: estimateTokens(prompt.text),
 		truncated: prompt.truncated,
 		recentComplete: prompt.recentComplete,
@@ -398,11 +372,6 @@ export function toReviewContextMeta(
 					outputReserve: capacity.outputReserve,
 					...(capacity.windowTokens === undefined ? {} : { windowTokens: capacity.windowTokens }),
 				}),
-		head: prompt.projection.slice(0, previewChars),
-		tail:
-			prompt.projection.length > previewChars
-				? prompt.projection.slice(-previewChars)
-				: prompt.projection,
 	};
 }
 
@@ -416,10 +385,7 @@ export function isReviewContextMeta(value: unknown): value is ReviewContextMeta 
 	if (typeof value !== "object" || value === null) return false;
 	const record = value as Record<string, unknown>;
 	return (
-		(record["recordedAt"] === undefined || isCount(record["recordedAt"])) &&
 		isCount(record["promptChars"]) &&
-		isCount(record["projectionChars"]) &&
-		isCount(record["instructionsChars"]) &&
 		isCount(record["estimatedTokens"]) &&
 		typeof record["truncated"] === "boolean" &&
 		(record["recentComplete"] === undefined || typeof record["recentComplete"] === "boolean") &&
@@ -430,8 +396,6 @@ export function isReviewContextMeta(value: unknown): value is ReviewContextMeta 
 		isOptionalCount(record["materialTokens"]) &&
 		isOptionalCount(record["preambleTokens"]) &&
 		isOptionalCount(record["outputReserve"]) &&
-		isOptionalCount(record["windowTokens"]) &&
-		typeof record["head"] === "string" &&
-		typeof record["tail"] === "string"
+		isOptionalCount(record["windowTokens"])
 	);
 }

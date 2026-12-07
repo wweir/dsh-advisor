@@ -105,6 +105,7 @@ describe("history entry validation", () => {
 	it("rejects entries from a foreign or broken shape", () => {
 		expect(isReviewRecord({ turn: 1, at: 2, kind: "other" })).toBe(false);
 		expect(isNoteRecord({ turn: 1, at: 2, severity: "fatal", note: "n" })).toBe(false);
+		expect(isNoteRecord({ turn: 1, at: 2, severity: "concern", note: "n", tag: 42 })).toBe(false);
 	});
 
 	it("rejects a count that JSON parses as Infinity, which a snapshot would reset", () => {
@@ -124,8 +125,6 @@ describe("history entry validation", () => {
 describe("toReviewContextMeta", () => {
 	const prompt = (projection: string) => ({
 		text: `FIXED\n\nRecent Executor work:\n${projection}`,
-		projection,
-		instructionsChars: "FIXED\n\nRecent Executor work:\n".length,
 		truncated: projection.startsWith("[earlier context omitted]"),
 		recentComplete: true,
 		budgetTokens: 64_000,
@@ -135,39 +134,15 @@ describe("toReviewContextMeta", () => {
 		materialTokens: projection.length === 0 ? 0 : 600,
 	});
 
-	it("describes an unbounded projection as complete and keeps both previews", () => {
-		const meta = toReviewContextMeta(prompt("[user] a\n\n[assistant] b"), 1792330000000, 100);
+	it("describes an unbounded projection as complete", () => {
+		const meta = toReviewContextMeta(prompt("[user] a\n\n[assistant] b"));
 		expect(meta.truncated).toBe(false);
-		expect(meta.projectionChars).toBe("[user] a\n\n[assistant] b".length);
-		expect(meta.promptChars).toBeGreaterThan(meta.projectionChars);
+		expect(meta.promptChars).toBe("FIXED\n\nRecent Executor work:\n[user] a\n\n[assistant] b".length);
 		expect(meta.estimatedTokens).toBeGreaterThan(0);
-		expect(meta.head).toBe(meta.tail);
-	});
-
-	it("marks the bounded projection and previews both ends of the sent text", () => {
-		const projection = `[earlier context omitted]\n${"x".repeat(500)}`;
-		const meta = toReviewContextMeta(prompt(projection), 1792330000001, 100);
-		expect(meta.truncated).toBe(true);
-		expect(meta.head.startsWith("[earlier context omitted]")).toBe(true);
-		expect(meta.tail).toBe("x".repeat(100));
-		expect(meta.head.length).toBe(100);
-		expect(meta.tail.length).toBe(100);
-		expect(meta.projectionChars).toBe(projection.length);
-	});
-
-	it("records the review identity separately from its sizes", () => {
-		// A truncated projection fills the same budget every time, so two reviews
-		// can match on every length yet carry different text.
-		const a = toReviewContextMeta(prompt("[earlier context omitted]\n" + "x".repeat(500)), 1);
-		const b = toReviewContextMeta(prompt("[earlier context omitted]\n" + "y".repeat(500)), 2);
-		expect(a.promptChars).toBe(b.promptChars);
-		expect(a.estimatedTokens).toBe(b.estimatedTokens);
-		expect(a.recordedAt).toBe(1);
-		expect(b.recordedAt).toBe(2);
 	});
 
 	it("records the route capacity the budget was derived from", () => {
-		const meta = toReviewContextMeta(prompt("material"), 1, 100, {
+		const meta = toReviewContextMeta(prompt("material"), {
 			preambleTokens: 11_089,
 			outputReserve: 8_000,
 			windowTokens: 200_000,
@@ -180,15 +155,17 @@ describe("toReviewContextMeta", () => {
 	});
 
 	it("records which zone the budget cut", () => {
-		const cut = toReviewContextMeta({ ...prompt("[earlier context omitted]\nx"), recentComplete: false }, 1);
+		const cut = toReviewContextMeta({ ...prompt("[earlier context omitted]\nx"), recentComplete: false });
 		expect(cut.truncated).toBe(true);
 		expect(cut.recentComplete).toBe(false);
 		expect(isReviewContextMeta(cut)).toBe(true);
 	});
 
-	it("accepts its own output as a persisted record", () => {
-		expect(isReviewContextMeta(toReviewContextMeta(prompt("material"), 1792330000002))).toBe(true);
+	it("accepts its own output and legacy records carrying removed preview fields", () => {
+		const current = toReviewContextMeta(prompt("material"));
+		expect(isReviewContextMeta(current)).toBe(true);
+		expect(isReviewContextMeta({ ...current, head: "old", tail: "old", recordedAt: 1 })).toBe(true);
 		expect(isReviewContextMeta({ truncated: "no" })).toBe(false);
-		expect(isReviewContextMeta({ ...prompt("material"), recentComplete: "no" })).toBe(false);
+		expect(isReviewContextMeta({ ...current, recentComplete: "no" })).toBe(false);
 	});
 });

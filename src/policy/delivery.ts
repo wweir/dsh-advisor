@@ -130,17 +130,8 @@ export class BoundedKeyedFifo<T> {
 		this.entries.push({ key, value });
 	}
 
-	peek(): { key: string; value: T } | undefined {
-		const entry = this.entries[0];
-		return entry === undefined ? undefined : { ...entry };
-	}
-
 	has(key: string): boolean {
 		return this.entries.some((entry) => entry.key === key);
-	}
-
-	shift(): { key: string; value: T } | undefined {
-		return this.entries.shift();
 	}
 
 	/**

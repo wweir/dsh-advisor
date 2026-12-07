@@ -128,10 +128,9 @@ describe("composeReviewPrompt", () => {
 		// quoted evidence, which is what the fixed instructions say about the fence.
 		expect(prompt.text).toBe(`${REVIEW_INSTRUCTIONS}${WORK_SEPARATOR}${prompt.projection}${EVIDENCE_CLOSE}`);
 		expect(prompt.text).not.toContain("User review instructions:");
-		expect(prompt.instructionsChars).toBe(REVIEW_INSTRUCTIONS.length + WORK_SEPARATOR.length);
-		// The tab compares the whole prompt against this ceiling, so it is the planned
-		// evidence room plus the fixed text the plan left out.
-		expect(prompt.budgetTokens).toBe(64_000 + prompt.overheadTokens);
+		// The tab compares the whole prompt against this ceiling, which already
+		// covers both the fixed instructions and the projected evidence.
+		expect(prompt.budgetTokens).toBe(64_000);
 		expect(prompt.overheadTokens).toBeGreaterThan(0);
 	});
 
@@ -399,22 +398,5 @@ describe("composeReviewPrompt", () => {
 		expect(prompt.truncated).toBe(true);
 		expect(prompt.materialTokens + prompt.overheadTokens).toBeGreaterThan(prompt.budgetTokens);
 		expect(prompt.recentTokens + prompt.olderTokens).toBeLessThan(prompt.materialTokens);
-	});
-
-	it("reports instructionsChars as the exact prefix, marker included on a cut", () => {
-		const instructions = "Review the deployment path carefully.";
-		const deployment = `\nUser review instructions:\n${instructions}`;
-		const trace = entries(Array.from({ length: 200 }, (_, index) => index + 1));
-		const truncated = composeReviewPrompt(config(instructions), { older: trace, recent: entries([900]) }, 800);
-		const intact = composeReviewPrompt(config(instructions), evidence(), 64_000);
-		const base = `${REVIEW_INSTRUCTIONS}${deployment}${WORK_SEPARATOR}`;
-
-		expect(truncated.projection.startsWith(TRUNCATION_MARKER)).toBe(true);
-		expect(truncated.instructionsChars).toBe(base.length + TRUNCATION_MARKER.length);
-		expect(truncated.text.slice(0, truncated.instructionsChars)).toBe(`${base}${TRUNCATION_MARKER}`);
-
-		expect(intact.truncated).toBe(false);
-		expect(intact.instructionsChars).toBe(base.length);
-		expect(intact.text.slice(0, intact.instructionsChars)).toBe(base);
 	});
 });

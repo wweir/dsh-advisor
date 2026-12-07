@@ -125,13 +125,15 @@ describe("BoundedKeyedFifo", () => {
 		fifo.set("a", "A");
 		fifo.set("b", "B");
 		fifo.set("c", "C");
-		expect(fifo.entriesInOrder().map((entry) => entry.key)).toEqual(["b", "c"]);
-		expect(fifo.peek()).toEqual({ key: "b", value: "B" });
-		expect(fifo.shift()).toEqual({ key: "b", value: "B" });
-		expect(fifo.length).toBe(1);
+		expect(fifo.entriesInOrder()).toEqual([
+			{ key: "b", value: "B" },
+			{ key: "c", value: "C" },
+		]);
+		expect(fifo.has("a")).toBe(false);
+		expect(fifo.has("b")).toBe(true);
 		fifo.clear();
 		expect(fifo.length).toBe(0);
-		expect(fifo.peek()).toBeUndefined();
+		expect(fifo.entriesInOrder()).toEqual([]);
 	});
 
 	it("does not drop anything when replacing a key at capacity", () => {
