@@ -70,15 +70,6 @@ const LIMITS = {
 	maxAdviceChars: 100_000,
 } as const;
 
-/**
- * Review keys a previous version wrote and this one no longer has. They are
- * ignored rather than rejected: `config.json` persisted by v0.3.x still carries
- * `everyTurns`, and a page tab loaded from that version still posts it back.
- * Rejecting either would drop every override on load (or fail the save) for a
- * field that no longer means anything. The next save drops it from the file.
- */
-const RETIRED_REVIEW_FIELDS: readonly string[] = ["everyTurns"];
-
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -132,8 +123,8 @@ export function parseConfigPatch(value: unknown): ConfigPatchParse {
 			return invalid(`model.reasoningEffort must be one of ${EFFORTS.join("|")} or null`);
 		}
 		patch.model = {
-			provider,
-			model: name,
+			provider: provider.trim(),
+			model: name.trim(),
 			...(effort === undefined ? {} : { reasoningEffort: effort as AdvisorEffort | null }),
 		};
 	}
@@ -168,7 +159,6 @@ export function parseConfigPatch(value: unknown): ConfigPatchParse {
 		}
 		for (const key of Object.keys(review)) {
 			if ((fields as readonly string[]).includes(key)) continue;
-			if (RETIRED_REVIEW_FIELDS.includes(key)) continue;
 			return invalid(`unknown field: review.${key}`);
 		}
 		patch.review = next;
@@ -199,8 +189,17 @@ export function parseConfigPatch(value: unknown): ConfigPatchParse {
 	return { kind: "ok", patch };
 }
 
+/** A configuration patch that violates a cross-field or persistence invariant. */
+export class InvalidConfigError extends Error {
+	constructor(message: string) {
+		super(message);
+		this.name = "InvalidConfigError";
+	}
+}
+
 /** Applies one validated patch over the effective configuration. */
-export function applyConfigPatch(base: AdvisorConfig, patch: AdvisorConfigPatch): AdvisorConfig {	// An effort the patch does not name is inherited, not erased: replacing the
+export function applyConfigPatch(base: AdvisorConfig, patch: AdvisorConfigPatch): AdvisorConfig {
+	// An effort the patch does not name is inherited, not erased: replacing the
 	// whole model here silently downgraded a row-configured effort on every save.
 	// An explicit `null` is the page asking for that inheritance on purpose.
 	let model: AdvisorModelConfig | undefined = base.model;

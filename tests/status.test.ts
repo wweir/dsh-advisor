@@ -73,13 +73,9 @@ describe("formatAdvisorStatus", () => {
 	it("names which zone the budget cut, and keeps old records readable", () => {
 		const context = (patch: Record<string, unknown>): NonNullable<AdvisorStatus["lastReviewContext"]> => ({
 			promptChars: 100,
-			projectionChars: 50,
-			instructionsChars: 20,
 			estimatedTokens: 40,
 			truncated: true,
 			...patch,
-			head: "h",
-			tail: "t",
 		});
 		const traceCut = formatAdvisorStatus(status({ lastReviewContext: context({ recentComplete: true }) }));
 		const workCut = formatAdvisorStatus(status({ lastReviewContext: context({ recentComplete: false }) }));
@@ -239,7 +235,6 @@ function captureRoutes(options: { resumed: boolean } = { resumed: true }): {
 	};
 	registerAdvisorStatusRoute(connection, {
 		describeSession: async () => undefined,
-		readContext: () => undefined,
 		configure: async () => {
 			throw new Error("not used");
 		},

@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -7,7 +7,12 @@ import { afterAll, describe, expect, it } from "vitest";
 import { Config, toAdvisorConfig, type AdvisorPluginConfig } from "../src/index.ts";
 import { ConfigOverridesStore } from "../src/host/config-store.ts";
 import { SessionObserver } from "../src/host/subscription.ts";
-import { applyConfigPatch, toConfigPatch, type AdvisorConfigPatch } from "../src/policy/overrides.ts";
+import {
+	InvalidConfigError,
+	applyConfigPatch,
+	toConfigPatch,
+	type AdvisorConfigPatch,
+} from "../src/policy/overrides.ts";
 
 const stateRoot = mkdtempSync(join(tmpdir(), "advisor-row-config-"));
 afterAll(() => rmSync(stateRoot, { recursive: true, force: true }));
@@ -62,25 +67,6 @@ describe("the row's shadowed sections", () => {
 		expect(effective.prompt.shadowedSections).toEqual(["memory:guide"]);
 	});
 
-	it("survives a page save", async () => {
-		const row = parseRow({
-			enabled: true,
-			model: { provider: "p", model: "m" },
-			prompt: { shadowedSections: ["memory:guide"] },
-		});
-		const base = toAdvisorConfig(row);
-		// The page edits its own fields, so the saved patch differs from the row.
-		const saved = toConfigPatch({ ...base, review: { ...base.review, everySteps: 4 } });
-		expect("prompt" in saved).toBe(false);
-		expect(saved.review?.everySteps).toBe(4);
-		// The row's shadowed sections are not in the patch, and the merge must
-		// not lose them.
-		expect(applyConfigPatch(base, saved).prompt.shadowedSections).toEqual(["memory:guide"]);
-		// A patch that tries to clear them is ignored: the row owns them.
-		const sneaky = { prompt: { shadowedSections: [] } } as unknown as AdvisorConfigPatch;
-		expect(applyConfigPatch(base, sneaky).prompt.shadowedSections).toEqual(["memory:guide"]);
-	});
-
 	it("keeps the row's shadowed sections through the page-save handler", async () => {
 		const row = parseRow({
 			enabled: true,
@@ -115,5 +101,54 @@ describe("the row's shadowed sections", () => {
 		expect("prompt" in loaded.patch).toBe(false);
 		// ...and the merge over the row brings them back.
 		expect(applyConfigPatch(base, loaded.patch).prompt.shadowedSections).toEqual(["memory:guide"]);
+	});
+
+	it("refuses to enable reviewing without a model route via page save", async () => {
+		const isolatedRoot = mkdtempSync(join(tmpdir(), "advisor-no-model-"));
+		try {
+			const row = parseRow({ enabled: false });
+			const observer = new SessionObserver({
+				ctx: {
+					logger: () => ({ warn: (): void => {} }),
+					on: (): (() => void) => () => {},
+					inject: (): void => {},
+				} as never,
+				config: toAdvisorConfig(row),
+				stateRoot: isolatedRoot,
+			});
+			await expect(observer.configure({ enabled: true })).rejects.toThrow(InvalidConfigError);
+			expect(new ConfigOverridesStore(isolatedRoot).load().kind).toBe("missing");
+		} finally {
+			rmSync(isolatedRoot, { recursive: true, force: true });
+		}
+	});
+
+	it("refuses page saves when the shared overrides store failed to load", async () => {
+		const isolatedRoot = mkdtempSync(join(tmpdir(), "advisor-corrupt-config-"));
+		try {
+			const dir = join(isolatedRoot, "advisor");
+			mkdirSync(dir, { recursive: true });
+			const configFile = join(dir, "config.json");
+			writeFileSync(configFile, "{not valid json", "utf8");
+			const overrides = new ConfigOverridesStore(isolatedRoot);
+			expect(overrides.load().kind).toBe("unreadable");
+			const row = parseRow({ enabled: true, model: { provider: "p", model: "m" } });
+			const observer = new SessionObserver({
+				ctx: {
+					logger: () => ({ warn: (): void => {} }),
+					on: (): (() => void) => () => {},
+					inject: (): void => {},
+				} as never,
+				config: toAdvisorConfig(row),
+				stateRoot: isolatedRoot,
+				overrides,
+			});
+			await expect(observer.configure({ review: { everySteps: 4 } })).rejects.toThrow(
+				/refusing to overwrite an unreadable configuration override file/,
+			);
+			expect(readFileSync(configFile, "utf8")).toBe("{not valid json");
+		} finally {
+			rmSync(isolatedRoot, { recursive: true, force: true });
+		}
 	});
 });

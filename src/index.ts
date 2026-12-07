@@ -177,6 +177,9 @@ export function apply(ctx: Context, config: AdvisorPluginConfig): void {
 				ctx,
 				config: effective,
 				stateRoot,
+				// Share the store instance that ran `load()` so an unreadable
+				// override file stays latched against page saves.
+				overrides,
 				// The reviewer window is read through this slot, which the catalog
 				// fiber below fills: the LLM registry is optional (a headless host may
 				// have none) and a plugin fiber cannot await it. The resolver stays
@@ -195,7 +198,6 @@ export function apply(ctx: Context, config: AdvisorPluginConfig): void {
 				// throws inside the fiber.
 				registerAdvisorStatusRoute(connectionCtx.get("connection") as ConnectionFetchHost, {
 					describeSession: (sessionId) => observer.describeSession(sessionId),
-					readContext: (sessionId) => observer.describeContext(sessionId),
 					configure: (patch: AdvisorConfigPatch) => observer.configure(patch),
 					resumeSession: (sessionId) => observer.resumeSession(sessionId),
 					logWarn: (message) => logger.warn(message),

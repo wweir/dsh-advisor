@@ -45,25 +45,10 @@ describe("parseConfigPatch", () => {
 	});
 
 	it("accepts everySteps: 0 as the off switch", () => {
-		// A v0.3 override may carry it ("no mid-turn reviews"); with one cadence it
-		// means no automatic review at all, and must keep loading.
 		const result = parseConfigPatch({ review: { everySteps: 0 } });
 		expect(result.kind).toBe("ok");
 		if (result.kind !== "ok") return;
 		expect(result.patch.review).toEqual({ everySteps: 0 });
-	});
-
-	it("ignores the retired everyTurns key a v0.3 override still carries", () => {
-		// Rejecting it would drop the whole override layer on load (or fail a save
-		// from a page tab served by v0.3), so a persisted retired key is tolerated.
-		const withRetired = parseConfigPatch({ review: { everyTurns: 2, everySteps: 8 } });
-		expect(withRetired.kind).toBe("ok");
-		if (withRetired.kind !== "ok") return;
-		expect(withRetired.patch.review).toEqual({ everySteps: 8 });
-		const onlyRetired = parseConfigPatch({ review: { everyTurns: 2 } });
-		expect(onlyRetired.kind).toBe("ok");
-		if (onlyRetired.kind !== "ok") return;
-		expect(onlyRetired.patch.review).toEqual({});
 	});
 
 	it("rejects unknown fields instead of ignoring them", () => {
@@ -114,18 +99,11 @@ describe("applyConfigPatch", () => {
 		expect(applyConfigPatch(base, sneaky).security).toEqual(base.security);
 	});
 
-	it("keeps the row's shadowed sections when a page override is applied", () => {
-		// The row is the only place the shadowed sections come from: the page
-		// patch layer cannot carry them, and the row value must survive it.
-		const effective = applyConfigPatch(base, { review: { everySteps: 4 } });
-		expect(effective.prompt.shadowedSections).toEqual(["memory:guide"]);
-	});
-
 	it("never lets the page drop the row's shadowed sections", () => {
-		// The page save writes the patch; the shadowed sections are a row-level
-		// fact about another plugin's internals, so the row keeps them.
-		const saved = toConfigPatch(base);
-		expect(applyConfigPatch(base, saved).prompt).toEqual(base.prompt);
+		// The shadowed sections are a row-level fact about another plugin's
+		// internals, so neither a normal patch nor a forged one can drop them.
+		expect(applyConfigPatch(base, { review: { everySteps: 4 } }).prompt).toEqual(base.prompt);
+		expect(applyConfigPatch(base, toConfigPatch(base)).prompt).toEqual(base.prompt);
 		const sneaky = { prompt: { shadowedSections: [] } } as unknown as AdvisorConfigPatch;
 		expect(applyConfigPatch(base, sneaky).prompt).toEqual(base.prompt);
 	});

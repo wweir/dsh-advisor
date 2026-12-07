@@ -13,15 +13,12 @@
  */
 
 import { ReviewCapacityError } from "../policy/budget.ts";
-import { describeConfig, parseConfigPatch, type AdvisorConfigPatch } from "../policy/overrides.ts";
+import { describeConfig, InvalidConfigError, parseConfigPatch, type AdvisorConfigPatch } from "../policy/overrides.ts";
 import type { AdvisorConfig } from "../policy/config.ts";
 import type { AdvisorStatus } from "./status.ts";
 
 /** Exact path of the status route, below the Connection service's `/api` channel. */
 export const ADVISOR_STATUS_PATH = "/api/advisor/status";
-
-/** Exact path of the compiled-prompt route (the reviewer's own view of the work). */
-export const ADVISOR_CONTEXT_PATH = "/api/advisor/context";
 
 /** Exact path of the page's configuration editor (write side of the status view). */
 export const ADVISOR_CONFIG_PATH = "/api/advisor/config";
@@ -48,8 +45,6 @@ export interface ConnectionFetchHost {
 export interface AdvisorStatusRouteDeps {
 	/** Resolves one session's status; undefined when this Host is not running it. */
 	readonly describeSession: (sessionId: string) => Promise<AdvisorStatus | undefined>;
-	/** The compiled prompt of the session's last review, when still in this process. */
-	readonly readContext: (sessionId: string) => string | undefined;
 	/** Applies one page-supplied patch; rejects what the loader schema would. */
 	readonly configure: (patch: AdvisorConfigPatch) => Promise<AdvisorConfig>;
 	/** Clears the failure pause of one session; false when this Host no longer runs it. */
@@ -118,18 +113,6 @@ export function registerAdvisorStatusRoute(
 			}
 		},
 	});
-	const contextRoute = connection.fetch.register({
-		path: ADVISOR_CONTEXT_PATH,
-		methods: ["GET"],
-		requestBody: "buffered",
-		fetch(request: Request): Promise<Response> {
-			const sessionId = sessionIdOf(request);
-			if (sessionId instanceof Response) return Promise.resolve(sessionId);
-			// The full prompt is served on demand and never cached: it can be large,
-			// and it names the exact material the reviewer judged this review.
-			return Promise.resolve(json(200, { prompt: deps.readContext(sessionId) ?? null }));
-		},
-	});
 	const configRoute = connection.fetch.register({
 		path: ADVISOR_CONFIG_PATH,
 		methods: ["POST"],
@@ -147,10 +130,12 @@ export function registerAdvisorStatusRoute(
 				const config = await deps.configure(parsed.patch);
 				return json(200, { config: describeConfig(config) });
 			} catch (error) {
-				// A configuration the reviewer route cannot hold is the operator's input
-				// problem, not a host failure: its message carries the numbers, and the
-				// form shows it in place of a generic write error.
-				if (error instanceof ReviewCapacityError) return json(400, { error: error.message });
+				// A configuration the reviewer route cannot hold or that violates a
+				// cross-field invariant is the operator's input problem, not a host
+				// failure: surface its message as 400 instead of a generic write error.
+				if (error instanceof ReviewCapacityError || error instanceof InvalidConfigError) {
+					return json(400, { error: error.message });
+				}
 				deps.logWarn(`configuration write failed: ${error instanceof Error ? error.message : String(error)}`);
 				return json(500, { error: "configuration write failed" });
 			}
@@ -176,9 +161,6 @@ export function registerAdvisorStatusRoute(
 		},
 	});
 	return async () => {
-		await resumeRoute();
-		await configRoute();
-		await contextRoute();
-		await statusRoute();
+		await Promise.allSettled([resumeRoute(), configRoute(), statusRoute()]);
 	};
 }

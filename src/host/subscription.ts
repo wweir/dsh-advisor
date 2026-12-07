@@ -25,7 +25,7 @@ import {
 	isAdviceFollowUpCapExhausted,
 	REVIEW_FOLLOW_UP_SESSION_CAP,
 } from "../policy/delivery.ts";
-import { toReviewContextMeta } from "../policy/stats.ts";
+import { recordedNote, toReviewContextMeta } from "../policy/stats.ts";
 import type { AdvisorPort, ExecutorStatus, ReviewOutcome } from "../port.ts";
 import { estimateTokens } from "../policy/redaction.ts";
 import type { AdvisorConfig } from "../policy/config.ts";
@@ -39,6 +39,7 @@ import {
 	applyConfigPatch,
 	canPersistConfigPatch,
 	describeConfig,
+	InvalidConfigError,
 	toConfigPatch,
 	type AdvisorConfigPatch,
 } from "../policy/overrides.ts";
@@ -77,8 +78,6 @@ interface ObservedSession {
 	executorToolTokens: number;
 	cursor: number;
 	currentTurn: number;
-	/** Compiled prompt of the last review, kept for the page route (never persisted). */
-	lastPrompt?: string;
 	restored: boolean;
 	/** The in-flight sidecar load, so concurrent callers share one read. */
 	restoreTask?: Promise<void>;
@@ -93,6 +92,8 @@ export interface ObserverDeps {
 	readonly ctx: Context;
 	config: AdvisorConfig;
 	readonly stateRoot: string;
+	/** Shared overrides store so a load-time failure stays latched against page saves. */
+	readonly overrides?: ConfigOverridesStore;
 	/**
 	 * Resolves the reviewer route's advertised capacity, for the prompt budget.
 	 * Absent on a host without an LLM registry: the configured cap then governs.
@@ -134,7 +135,7 @@ export class SessionObserver {
 
 	constructor(private readonly deps: ObserverDeps) {
 		this.store = new SidecarStore(deps.stateRoot);
-		this.overrides = new ConfigOverridesStore(deps.stateRoot);
+		this.overrides = deps.overrides ?? new ConfigOverridesStore(deps.stateRoot);
 		this.logger = deps.ctx.logger("dsh-advisor");
 		this.disposers.push(
 			deps.ctx.on("session/event", (session, event) => {
@@ -363,7 +364,7 @@ export class SessionObserver {
 			pendingNotes: state.pending.map((entry) => ({
 				severity: entry.advice.severity,
 				// The tab is a summary, not a second copy of the conversation.
-				note: entry.advice.note.slice(0, 400),
+				note: recordedNote(entry.advice.note),
 				...(entry.followUpAttempted === true ? { attempted: true } : {}),
 			})),
 			...(awaiting === undefined
@@ -375,7 +376,7 @@ export class SessionObserver {
 							notes: [
 								{
 									severity: awaiting.severity,
-									note: awaiting.note.slice(0, 400),
+									note: recordedNote(awaiting.note),
 									turn: awaiting.turn,
 								},
 							],
@@ -389,7 +390,7 @@ export class SessionObserver {
 				count: inFlight.length,
 				notes: inFlight.map((entry) => ({
 					severity: entry.severity,
-					note: entry.note,
+					note: recordedNote(entry.note),
 					turn: entry.turn,
 					at: entry.at,
 				})),
@@ -410,11 +411,18 @@ export class SessionObserver {
 	 */
 	async configure(patch: AdvisorConfigPatch): Promise<AdvisorConfig> {
 		const next = applyConfigPatch(this.deps.config, patch);
+		if (next.enabled && next.model === undefined) {
+			// Checked before persisting: saving `enabled: true` without a model
+			// route would write an override file that crashes plugin startup.
+			throw new InvalidConfigError("dsh-advisor: `enabled: true` requires model.provider and model.model");
+		}
 		if (!canPersistConfigPatch(next)) {
 			// A row value outside the page's bounds would be written as a file the
 			// next load refuses, silently dropping every override. Refuse the save
 			// instead, so the operator sees which part cannot be represented.
-			throw new Error("configuration cannot be persisted: a row value is outside the page's bounds");
+			throw new InvalidConfigError(
+				"configuration cannot be persisted: a row value is outside the page's bounds",
+			);
 		}
 		if (next.enabled && next.model !== undefined) {
 			// The window is part of the configuration's validity: a cap that cannot
@@ -442,15 +450,6 @@ export class SessionObserver {
 		this.deps.config = next;
 		for (const observed of this.states.values()) observed.runtime.applyConfig(next);
 		return next;
-	}
-
-	/**
-	 * The compiled prompt of the session's last review, for the page route that
-	 * serves it on demand. Undefined when no review has run since this process
-	 * loaded (or the full text was never retained for that session).
-	 */
-	describeContext(sessionId: string): string | undefined {
-		return this.states.get(sessionId)?.lastPrompt;
 	}
 
 	/**
@@ -693,12 +692,7 @@ export class SessionObserver {
 				);
 				return;
 			}
-			// Kept only in this process: the tab asks for it on demand, and a reload
-			// keeps the bounded description in the sidecar instead of the full text.
-			observed.lastPrompt = prompt.text;
-			observed.runtime.noteReviewContext(
-				toReviewContextMeta(prompt, Date.now(), undefined, budget.budget),
-			);
+			observed.runtime.noteReviewContext(toReviewContextMeta(prompt, budget.budget));
 			const outcome = await observed.port.runReview({
 				sessionId: observed.sessionId,
 				cursor: observed.cursor,
@@ -785,14 +779,20 @@ export class SessionObserver {
 		const task = (async (): Promise<ReviewModelWindow | undefined> => {
 			try {
 				const info = await resolver(provider, model);
-				if (info === undefined) return undefined;
+				if (info === undefined) {
+					// Not cached: the LLM fiber may not have mounted yet when this lookup ran.
+					this.windows.delete(key);
+					return undefined;
+				}
 				const window: ReviewModelWindow = {
 					...(info.contextWindow === undefined ? {} : { contextWindow: info.contextWindow }),
 					...(info.defaultMaxTokens === undefined ? {} : { defaultMaxTokens: info.defaultMaxTokens }),
 				};
-				return window.contextWindow === undefined && window.defaultMaxTokens === undefined
-					? undefined
-					: window;
+				if (window.contextWindow === undefined && window.defaultMaxTokens === undefined) {
+					this.windows.delete(key);
+					return undefined;
+				}
+				return window;
 			} catch (error) {
 				// Not cached: an adapter that failed once may answer next time, and a
 				// permanently unknown window simply keeps the configured cap in force.
@@ -899,6 +899,7 @@ export class SessionObserver {
 		// no longer tracks, which is what disposal promises not to do.
 		if (this.states.get(observed.sessionId) !== observed) return;
 		const write = (observed.writeTask ?? Promise.resolve()).then(async () => {
+			if (!observed.restored || this.disposed || this.states.get(observed.sessionId) !== observed) return;
 			try {
 				await this.store.save(observed.sessionId, observed.runtime.snapshot());
 			} catch (error) {
@@ -909,11 +910,6 @@ export class SessionObserver {
 		await write;
 	}
 
-	/**
-	 * Persists from an event handler that cannot await: the delivery claim state
-	 * changes at turn boundaries, and losing that write to a restart would either
-	 * duplicate a confirmed note or requeue one the model already saw.
-	 */
 	/**
 	 * Withdraws the delivery record of one note the host discarded from the inbox,
 	 * then persists the dedupe table it belongs to.
@@ -928,6 +924,11 @@ export class SessionObserver {
 		await this.persist(observed);
 	}
 
+	/**
+	 * Persists from an event handler that cannot await: the delivery claim state
+	 * changes at turn boundaries, and losing that write to a restart would either
+	 * duplicate a confirmed note or requeue one the model already saw.
+	 */
 	private persistSoon(observed: ObservedSession): void {
 		void (async () => {
 			if (!(await this.ensureRestored(observed))) return;
