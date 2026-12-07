@@ -58,10 +58,9 @@ function loadBundle(): StubEntry[] {
 }
 
 describe("the web bundle's loader contract", () => {
-	it("registers the published id and the pre-rename alias with one factory", () => {
+	it("registers the published id with the module loader", () => {
 		const entries = loadBundle();
-		expect(entries.map((entry) => entry.id)).toEqual(["@wweir/dsh-advisor", "dsh-advisor"]);
-		expect(entries[1]?.factory).toBe(entries[0]?.factory);
+		expect(entries.map((entry) => entry.id)).toEqual(["@wweir/dsh-advisor"]);
 	});
 
 	it("exports the slot/locale injection and installs the Advisor tab once applied", () => {

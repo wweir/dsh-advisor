@@ -11,11 +11,6 @@
 // of inline styles: color, surfaces, focus, hover and motion then follow the
 // host theme (light/dark) and a contrast-safe palette, while the markup stays a
 // status surface (region, headings, live status, real labels).
-// The bundle body, registered below under the published name and — until every
-// deployment has restarted onto it — under the pre-rename alias as well: the
-// loader refuses a profile resolution change at runtime (`profile resolution:
-// replacing "..." requires a process restart`), so a host started before the
-// rename still asks for the old id. Drop the alias arm once no host mounts it.
 /**
  * The loader hands the factory one `require`; the module it returns is what
  * `apply` runs. The shapes below never leave this file, so they live here
@@ -41,6 +36,17 @@ var CATALOG_ENDPOINT="/api/advisor/catalog";
 var STYLE_ID="dsh-advisor/styles";
 var EFFORTS=["off","minimal","low","medium","high","xhigh","max"];
 var POLL_MS=5000;
+/**
+ * Numeric review bounds shared by form rendering and client-side validation.
+ * [form key, label key, min, max]; everySteps alone accepts 0 (off).
+ * @type {readonly [keyof AdvisorFormState, string, number, number][]}
+ */
+var NUMBER_FIELDS=[
+  ["everySteps","config.everySteps",0,100000],
+  ["maxContextTokens","config.maxContextTokens",1,1000000],
+  ["timeoutMs","config.timeoutMs",1,3600000],
+  ["maxAdviceChars","config.maxAdviceChars",1,100000]
+];
 
 var zh={
   "tab.title":"\u4e8c\u5ba1",
@@ -108,7 +114,7 @@ var zh={
   "tokensPrompt":"\u63d0\u793a\u8bcd",
   "tokensCacheShare":"{p}% \u547d\u4e2d\u7f13\u5b58",
   "tokensReviews":"{n} \u6b21\u5ba1\u67e5 \u00b7 \u5e73\u5747 {avg}",
-  "noStats":"\u8fd8\u6ca1\u6709\u5b8c\u6210\u7684\u5ba1\u67e5\uff08\u4e0b\u4e00\u8f6e\u7ed3\u675f\u540e\u5f00\u59cb\u8ba1\u91cf\uff09\u3002",
+  "noStats":"\u8fd8\u6ca1\u6709\u5b8c\u6210\u7684\u5ba1\u67e5\u3002",
   "history":"\u5ba1\u67e5\u8bb0\u5f55",
   "kind.silent":"\u65e0\u53d1\u73b0",
   "kind.finding":"\u53d1\u73b0",
@@ -138,12 +144,13 @@ var zh={
   "config.instructions":"\u8ffd\u52a0\u5ba1\u67e5\u6307\u4ee4",
   "config.save":"\u4fdd\u5b58",
   "config.saving":"\u4fdd\u5b58\u4e2d\u2026",
+  "config.reset":"\u91cd\u7f6e",
   "config.saved":"\u5df2\u4fdd\u5b58\uff0c\u7acb\u5373\u751f\u6548\uff08\u5199\u5165 config.json\uff09",
   "config.error":"\u4fdd\u5b58\u5931\u8d25",
   "config.routeIncomplete":"\u6a21\u578b\u8def\u7531\u4e0d\u5b8c\u6574\uff1aprovider \u4e0e\u6a21\u578b\u8981\u4e48\u90fd\u586b\uff0c\u8981\u4e48\u90fd\u7559\u7a7a\u3002",
   "config.routeNoClear":"\u9875\u9762\u65e0\u6cd5\u6e05\u7a7a\u6a21\u578b\u8def\u7531\uff1a\u7559\u7a7a\u4e0d\u4f1a\u6539\u53d8\u5df2\u914d\u7f6e\u7684\u8def\u7531\uff1b\u8981\u505c\u6b62\u4e8c\u5ba1\u8bf7\u53d6\u6d88\u300c\u542f\u7528\u4e8c\u5ba1\u300d\u3002",
   "config.routeRequired":"\u542f\u7528\u4e8c\u5ba1\u9700\u8981\u6a21\u578b\u8def\u7531\uff1a\u8bf7\u5148\u9009\u597d provider \u4e0e\u6a21\u578b\u3002",
-  "config.numberInvalid":"\u8bf7\u586b\u4e0d\u5c0f\u4e8e 1 \u7684\u6574\u6570",
+  "config.numberInvalid":"\u8bf7\u586b {min}\u2013{max} \u4e4b\u95f4\u7684\u6574\u6570",
   "config.unset":"\u672a\u8bbe\u7f6e",
   "config.hint":"\u5176\u4f59\u5b57\u6bb5\uff08maxPending\u3001\u4fdd\u62a4\u8def\u5f84\u7b49\uff09\u4e0d\u5728\u672c\u9875\u4fee\u6539\u3002"
 };
@@ -213,7 +220,7 @@ var en={
   "tokensPrompt":"prompt",
   "tokensCacheShare":"{p}% cache hit",
   "tokensReviews":"{n} reviews \u00b7 avg {avg}",
-  "noStats":"No completed review yet (counting starts with the next turn end).",
+  "noStats":"No completed review yet.",
   "history":"Review history",
   "kind.silent":"silent",
   "kind.finding":"finding",
@@ -243,12 +250,13 @@ var en={
   "config.instructions":"Extra review instructions",
   "config.save":"Save",
   "config.saving":"Saving\u2026",
+  "config.reset":"Reset",
   "config.saved":"Saved \u2014 active now (written to config.json)",
   "config.error":"Save failed",
   "config.routeIncomplete":"An incomplete model route: fill both provider and model, or neither.",
   "config.routeNoClear":"The page cannot clear a model route (an empty value keeps the row's route); turn off \"Enable review\" to stop reviewing.",
   "config.routeRequired":"Enabling reviews needs a model route: pick a provider and a model first.",
-  "config.numberInvalid":"Enter an integer of at least 1",
+  "config.numberInvalid":"Enter an integer between {min} and {max}",
   "config.unset":"Not set",
   "config.hint":"Other fields (maxPending, protected paths) are not edited on this page."
 };
@@ -314,7 +322,7 @@ var CSS=[
 ".adv-review--silent{flex-direction:row;align-items:baseline;gap:8px;padding:5px 0;border-top:0;font-size:11.5px;color:var(--dsw-alias-label-secondary)}",
 ".adv-review--silent .adv-review-text{color:var(--dsw-alias-label-secondary)}",
 ".adv-review--finding{margin-top:8px;padding:10px 12px;border:0.5px solid var(--dsw-alias-border-l1);border-radius:10px;background:var(--dsw-alias-bg-module-platform);background:color-mix(in srgb,var(--adv-hue) 6%,var(--dsw-alias-bg-module-platform))}",
-".adv-review--neutral{--adv-hue:var(--adv-neutral)}.adv-review--nit{--adv-hue:var(--adv-neutral)}.adv-review--concern{--adv-hue:var(--adv-warn)}.adv-review--blocker{--adv-hue:var(--adv-error)}.adv-review--failed{--adv-hue:var(--adv-error)}",
+".adv-review--neutral{--adv-hue:var(--adv-neutral)}.adv-review--nit{--adv-hue:var(--adv-neutral)}.adv-review--concern{--adv-hue:var(--adv-warn)}.adv-review--blocker{--adv-hue:var(--adv-error)}.adv-review--failed{--adv-hue:var(--adv-error)}.adv-review--unavailable{--adv-hue:var(--adv-warn)}",
 ".adv-review-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}",
 ".adv-review-title{font-size:12px;font-weight:500;color:var(--dsw-alias-label-primary)}",
 ".adv-review-meta{font-size:11px;color:var(--dsw-alias-label-secondary);font-variant-numeric:tabular-nums}",
@@ -322,7 +330,7 @@ var CSS=[
 ".adv-review-text{margin:0;font-size:12.5px;line-height:1.5;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}",
 ".adv-badges{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-left:auto}",
 ".adv-badge{display:inline-flex;align-items:center;gap:6px;height:22px;padding:0 8px;border-radius:999px;font-size:11px;line-height:1;color:var(--dsw-alias-label-secondary);background:var(--dsw-alias-bg-layer-2);border:0.5px solid var(--dsw-alias-border-l1);font-variant-numeric:tabular-nums;white-space:nowrap}",
-".adv-badge--warn{--adv-hue:var(--adv-warn)}.adv-badge--ok{--adv-hue:var(--adv-ok)}",
+".adv-badge--ok{--adv-hue:var(--adv-ok)}",
 ".adv-form{display:flex;flex-direction:column;gap:2px}",
 ".adv-field{display:grid;grid-template-columns:160px minmax(0,1fr);gap:12px;align-items:center;min-height:44px;padding:3px 0}",
 ".adv-field--group{align-items:start;padding-top:9px}",
@@ -735,10 +743,10 @@ function StatePanel(props){
     h("p",{className:"adv-state-text"},props.text));
 }
 
-/** @param {{title: string, count?: number, keepMounted?: boolean, body: AdvisorChild}} props */
+/** @param {{title: string, count?: number, defaultOpen?: boolean, keepMounted?: boolean, body: AdvisorChild}} props */
 function Collapsible(props){
   var id=useId();
-  var pair=useState(false),open=pair[0],setOpen=pair[1];
+  var pair=useState(Boolean(props.defaultOpen)),open=pair[0],setOpen=pair[1];
   var bodyId="adv-body-"+id;
   return h("section",{className:"adv-section","aria-labelledby":id},
     h("h2",{className:"adv-h2 adv-h2--toggle",id:id},
@@ -780,7 +788,7 @@ function ReviewRow(props){
       h("span",{className:"adv-dot","aria-hidden":"true"}),
       h("span",{className:"adv-review-text"},turn+" \u00b7 "+kindLabel(t,r.kind)+" \u00b7 "+usage+" \u00b7 "+clock));
   }
-  var tone=r.kind==="finding"?(r.severity||"nit"):r.kind==="failed"?"failed":"neutral";
+  var tone=r.kind==="finding"?(r.severity||"nit"):r.kind==="failed"?"failed":r.kind==="unavailable"?"unavailable":"neutral";
   var head=turn+" \u00b7 "+kindLabel(t,r.kind)+(r.severity?" \u00b7 "+severityLabel(t,r.severity):"");
   var chip=props.delivery==="delivered"
     ?h("span",{className:"adv-badge adv-badge--ok",key:"del"},h("span",{className:"adv-dot","aria-hidden":"true"}),t("delivered"))
@@ -802,7 +810,7 @@ function ReviewRow(props){
 /** @param {AdvisorConfigView} cfg */
 function configKey(cfg){ return JSON.stringify(cfg||null); }
 
-/** @param {{t: AdvisorTranslator, config: AdvisorConfigView}} props */
+/** @param {{t: AdvisorTranslator, config: AdvisorConfigView, onSaved?: () => void}} props */
 function ConfigSection(props){
   var t=props.t, cfg=props.config||{};
   var sevLabelId=useId();
@@ -820,6 +828,7 @@ function ConfigSection(props){
   }
   var pair=useState(initial), form=pair[0], setForm=pair[1];
   var key=configKey(cfg);
+  var dirtyPair=useState(false), dirty=dirtyPair[0], setDirty=dirtyPair[1];
   var dirtyRef=useRef(false);
   var aliveRef=useRef(true);
   /* eslint-disable-next-line */
@@ -844,6 +853,18 @@ function ConfigSection(props){
   },[]);
   var notePair=useState(/** @type {AdvisorNoteState | null} */ (null)), note=notePair[0], setNote=notePair[1];
   var busyPair=useState(false), busy=busyPair[0], setBusy=busyPair[1];
+  function markDirty(){
+    dirtyRef.current=true;
+    if(!dirty) setDirty(true);
+    // "Saved" must not keep claiming the visible values when they changed after it.
+    if(note!==null) setNote(null);
+  }
+  function reset(){
+    dirtyRef.current=false;
+    setDirty(false);
+    setForm(initial());
+    if(note!==null) setNote(null);
+  }
   /**
    * @template {keyof AdvisorFormState} K
    * @param {K} field
@@ -851,15 +872,12 @@ function ConfigSection(props){
    */
   function set(field,value){
     var next=Object.assign({},form); next[field]=value; setForm(next);
-    dirtyRef.current=true;
-    // "Saved" must not keep claiming the visible values when they changed after it.
-    if(note!==null) setNote(null);
+    markDirty();
   }
   /** @param {Partial<AdvisorFormState>} values */
   function setMany(values){
     var next=Object.assign({},form,values); setForm(next);
-    dirtyRef.current=true;
-    if(note!==null) setNote(null);
+    markDirty();
   }
   /** @returns {AdvisorCatalogProvider[]} */
   function catalogGroups(){ return catalog===false||catalog===null?[]:catalog; }
@@ -944,20 +962,15 @@ function ConfigSection(props){
     // surfacing the host's English path string.
     /** @type {Record<string, number>} */
     var review={};
-    // [form key, label key, maximum, minimum]; everySteps alone accepts 0 (off).
-    /** @type {[keyof AdvisorFormState, string, number, number][]} */
-    var numberFields=[["everySteps","config.everySteps",100000,0],
-      ["maxContextTokens","config.maxContextTokens",1000000,1],
-      ["timeoutMs","config.timeoutMs",3600000,1],["maxAdviceChars","config.maxAdviceChars",100000,1]];
-    for(var n=0;n<numberFields.length;n++){
-      var spec=numberFields[n];
+    for(var n=0;n<NUMBER_FIELDS.length;n++){
+      var spec=NUMBER_FIELDS[n];
       if(spec===undefined) continue;
       var raw=String(form[spec[0]]).trim();
       // An emptied box is not 0: `everySteps` accepts 0, so converting "" first
       // would silently turn a cleared cadence field into "automatic review off".
       var value=Number(raw);
-      if(raw===""||!Number.isInteger(value)||value<spec[3]||value>spec[2]){
-        setNote({kind:"error",text:t(spec[1])+" \u00b7 "+t("config.numberInvalid")});
+      if(raw===""||!Number.isInteger(value)||value<spec[2]||value>spec[3]){
+        setNote({kind:"error",text:t(spec[1])+" \u00b7 "+t("config.numberInvalid").replace("{min}",String(spec[2])).replace("{max}",String(spec[3]))});
         return;
       }
       review[spec[0]]=value;
@@ -982,11 +995,17 @@ function ConfigSection(props){
         reasoningEffort:form.effort?form.effort:null};
     }
     fetch("/api/advisor/config",{method:"POST",headers:{"content-type":"application/json",accept:"application/json"},body:JSON.stringify(patch)})
-      .then(function(r){ return r.json().then(function(body){ return {ok:r.ok,body:body}; }); })
+      .then(function(r){ return r.json().catch(function(){ return null; }).then(function(body){ return {ok:r.ok,body:body}; }); })
       .then(function(res){
         if(!aliveRef.current) return;
-        if(res.ok){ dirtyRef.current=false; setNote({kind:"ok",text:t("config.saved")}); }
-        else { setNote({kind:"error",text:(res.body&&res.body.error)||t("config.error")}); }
+        if(res.ok){
+          dirtyRef.current=false;
+          setDirty(false);
+          setNote({kind:"ok",text:t("config.saved")});
+          if(props.onSaved) props.onSaved();
+        }else{
+          setNote({kind:"error",text:(res.body&&res.body.error)||t("config.error")});
+        }
       })
       .catch(function(){ if(aliveRef.current) setNote({kind:"error",text:t("config.error")}); })
       .then(function(){ if(aliveRef.current) setBusy(false); });
@@ -1049,7 +1068,7 @@ function ConfigSection(props){
   var routePicked=form.provider.trim().length>0&&form.model.trim().length>0;
   var effortValue=routePicked?(form.effort||""):"";
   var effortList=effortOptions(entry,effortValue);
-  return h("div",{className:"adv-form","aria-busy":busy?"true":undefined},
+  return h("form",{className:"adv-form",noValidate:true,"aria-busy":busy?"true":undefined,onSubmit:/** @param {{preventDefault: () => void}} e */ function(e){ e.preventDefault(); if(!busy&&dirty) save(); }},
     field("enabled",t("config.enabled"),enabledBox),
     field("provider",t("config.provider"),providerControl),
     field("model",t("config.model"),modelControl),
@@ -1058,17 +1077,17 @@ function ConfigSection(props){
       [""].concat(effortList).map(function(value){
         return h("option",{key:value||"inherit",value:value},value||t("config.effortInherit"));
       }))),
-    field("everySteps",t("config.everySteps"),h("input",{type:"number",min:0,max:100000,step:1,className:"adv-input adv-input--num",value:form.everySteps,onChange:/** @param {{target: {value: string}}} e */ function(e){ set("everySteps",e.target.value); }})),
-    field("maxContextTokens",t("config.maxContextTokens"),h("input",{type:"number",min:1,max:1000000,step:1,className:"adv-input adv-input--num",value:form.maxContextTokens,onChange:/** @param {{target: {value: string}}} e */ function(e){ set("maxContextTokens",e.target.value); }})),
-    field("timeoutMs",t("config.timeoutMs"),h("input",{type:"number",min:1,max:3600000,step:1,className:"adv-input adv-input--num",value:form.timeoutMs,onChange:/** @param {{target: {value: string}}} e */ function(e){ set("timeoutMs",e.target.value); }})),
-    field("maxAdviceChars",t("config.maxAdviceChars"),h("input",{type:"number",min:1,max:100000,step:1,className:"adv-input adv-input--num",value:form.maxAdviceChars,onChange:/** @param {{target: {value: string}}} e */ function(e){ set("maxAdviceChars",e.target.value); }})),
+    NUMBER_FIELDS.map(function(spec){
+      return field(spec[0],t(spec[1]),h("input",{type:"number",min:spec[2],max:spec[3],step:1,className:"adv-input adv-input--num",value:form[spec[0]],onChange:/** @param {{target: {value: string}}} e */ function(e){ set(spec[0],e.target.value); }}));
+    }),
     h("div",{key:"severities",className:"adv-field adv-field--group"},
       h("span",{className:"adv-k",id:sevLabelId},t("config.severities")),severities),
     field("instructions",t("config.instructions"),
       h("textarea",{rows:2,className:"adv-input adv-textarea",value:form.instructions,onChange:/** @param {{target: {value: string}}} e */ function(e){ set("instructions",e.target.value); }}),
       "adv-field--stack"),
     h("div",{key:"actions",className:"adv-actions"},
-      h("button",{type:"button",className:"adv-btn",onClick:save,disabled:busy},busy?t("config.saving"):t("config.save")),
+      h("button",{type:"submit",className:"adv-btn",disabled:busy||!dirty},busy?t("config.saving"):t("config.save")),
+      dirty?h("button",{key:"reset",type:"button",className:"adv-btn",disabled:busy,onClick:reset},t("config.reset")):null,
       note?h("span",{key:"note",className:"adv-msg adv-msg--"+note.kind,role:note.kind==="error"?"alert":"status"},
         h("span",{className:"adv-dot","aria-hidden":"true"}),note.text):null),
     h("p",{key:"hint",className:"adv-hint",style:{"marginTop":"6px"}},t("config.hint")));
@@ -1102,20 +1121,31 @@ function AdvisorTab(props){
   var statusHook=useStatus(sessionId,t), state=statusHook.state, refresh=statusHook.refresh;
   var resumePair=useState(false), resuming=resumePair[0], setResuming=resumePair[1];
   var resumeErrPair=useState(/** @type {string | null} */ (null)), resumeError=resumeErrPair[0], setResumeError=resumeErrPair[1];
+  var resumeSessionRef=useRef(sessionId);
+  var resumeAliveRef=useRef(true);
+  useEffect(function(){
+    resumeAliveRef.current=true;
+    resumeSessionRef.current=sessionId;
+    setResuming(false);
+    setResumeError(null);
+    return function(){ resumeAliveRef.current=false; };
+  },[sessionId]);
   // Clears the failure pause now instead of waiting out the cooldown. The host
   // treats it as idempotent, so a button pressed on a status one poll behind is
   // harmless; the refresh below is what makes the banner disappear immediately.
   function resume(){
     if(resuming) return;
+    var target=sessionId;
     setResuming(true); setResumeError(null);
-    fetch(RESUME_ENDPOINT+"?sessionId="+encodeURIComponent(sessionId),{method:"POST",headers:{accept:"application/json"}})
+    fetch(RESUME_ENDPOINT+"?sessionId="+encodeURIComponent(target),{method:"POST",headers:{accept:"application/json"}})
       .then(function(r){ return r.json().catch(function(){ return null; }).then(function(body){ return {ok:r.ok,body:body}; }); })
       .then(function(res){
+        if(!resumeAliveRef.current||resumeSessionRef.current!==target) return;
         if(!res.ok){ setResumeError((res.body&&res.body.error)||t("resumeFailed")); return; }
         refresh();
       })
-      .catch(function(){ setResumeError(t("resumeFailed")); })
-      .then(function(){ setResuming(false); });
+      .catch(function(){ if(resumeAliveRef.current&&resumeSessionRef.current===target) setResumeError(t("resumeFailed")); })
+      .then(function(){ if(resumeAliveRef.current&&resumeSessionRef.current===target) setResuming(false); });
   }
 
   if(state.kind==="loading") return h(StatePanel,{tone:"info",role:"status",busy:true,text:t("loading")});
@@ -1227,15 +1257,15 @@ function AdvisorTab(props){
     (s.recentNotes||[]).forEach(function(n){ deliveredAt[n.turn]=Math.max(deliveredAt[n.turn]||0,n.at||0); });
     awaitingNotes.forEach(function(n){ awaitingTurns[n.turn]=true; });
     blocks.push(h(Collapsible,{key:"history",title:t("history"),count:reviews.length,
-      body:h("div",null,reviews.map(function(r){
+      body:h("div",null,reviews.map(function(r,index){
         var delivery=r.kind!=="finding"?null:((deliveredAt[r.turn]||0)>=r.at)?"delivered":awaitingTurns[r.turn]?"awaiting":null;
-        return h(ReviewRow,{key:"r"+r.at+":"+r.turn,t:t,review:r,delivery:delivery});
+        return h(ReviewRow,{key:"r"+r.at+":"+r.turn+":"+index,t:t,review:r,delivery:delivery});
       }))}));
   }
 
   if(s.config){
-    blocks.push(h(Collapsible,{key:"configSection",title:t("config"),keepMounted:true,
-      body:h(ConfigSection,{t:t,config:s.config})}));
+    blocks.push(h(Collapsible,{key:"configSection",title:t("config"),defaultOpen:!s.enabled&&!s.model,keepMounted:true,
+      body:h(ConfigSection,{t:t,config:s.config,onSaved:refresh})}));
   }
 
   if(s.lastOutcome&&s.lastOutcome.kind==="silent"){
@@ -1262,4 +1292,3 @@ exports.apply=function(ctx){
 return module.exports;
 };
 window.__ModuleLoader__.load({id:"@wweir/dsh-advisor",factory:advisorFactory});
-window.__ModuleLoader__.load({id:"dsh-advisor",factory:advisorFactory});
