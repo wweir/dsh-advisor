@@ -80,13 +80,9 @@ run, at the cost of every live session's children.
   operator sets them and the page never carries them. The list is empty by
   default — a deployment without a memory guide pays nothing for the
   mechanism.
-- Upgrading across a configuration change: a `config.json` (or a row) written
-  by a release that still carried a retired review key keeps loading — the key
-  is ignored, never rejected, so the override layer is not dropped — and the
-  next page save rewrites the file from the effective configuration, which no
-  longer has it. Values whose meaning changed also keep loading (v0.4's
-  `everySteps` is the only cadence: `0` now means no automatic review at all);
-  the README's Trigger section is the authority for the current meaning.
+- `everySteps: 0` disables automatic review; unknown keys in `config.json` are
+  rejected on load rather than silently ignored, so a typo or stale field
+  surfaces in the host log.
 - Upgrading the sidecars: v0.3 wrote the step counter and its cursor together,
   so such a sidecar restores both — if the unreviewed gap already reached the
   cadence, the first step boundary after the upgrade is due immediately (the
@@ -96,9 +92,9 @@ run, at the cost of every live session's children.
 
 ## Authentication and login boundary
 
-The plugin adds no authentication path of its own: its five HTTP routes
-(`/api/advisor/status`, `/api/advisor/context`, `/api/advisor/config`,
-`/api/advisor/resume`, `/api/advisor/catalog`) are registered on the host
+The plugin adds no authentication path of its own: its four HTTP routes
+(`/api/advisor/status`, `/api/advisor/config`, `/api/advisor/resume`,
+`/api/advisor/catalog`) are registered on the host
 Connection service's exact Fetch channel, so every request goes through the same
 gate as `/api`:
 

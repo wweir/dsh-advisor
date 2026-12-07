@@ -246,8 +246,7 @@ it fails loudly, with a validation error, only when the overlay also asks for
   how the budget split between the new work and the reviewed trace, and which
   of the two zones was cut when the budget did not fit. The page has no
   prompt viewer — the segment preview the tab used to carry was interaction
-  noise for a diagnostic that is rarely read — but `GET
-  /api/advisor/context?sessionId=…` still serves the full prompt on demand.
+  noise for a diagnostic that is rarely read.
 - **Status surface** — `/advisor [status]` reports the invoking session's own
   state: the effective route, the current turn, whether a review is in
   flight, the last reviewed turn and **why it produced no note** (silent,
