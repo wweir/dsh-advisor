@@ -1,9 +1,31 @@
 import { Context } from "@deepseek-ai/cordis";
 import { createScope, scopeOf } from "@deepseek-ai/dsh-scope";
+import { SessionDataService } from "@deepseek-ai/dsh-session-data";
+import { SessionProjectionRegistry } from "@deepseek-ai/dsh-session-projection";
 import { SystemPrompt, renderPrompt } from "@deepseek-ai/dsh-system-prompt";
 import { describe, expect, it } from "vitest";
 
 import { shadowPromptSections } from "../src/policy/prompt-shadow.ts";
+
+// SystemPrompt@0.3 requires sessionProjections, which requires sessionData.
+// Prompt assembly without a Session never opens or creates session data.
+class PromptShadowSessionData extends SessionDataService {
+	protected override createData(): Promise<never> {
+		return Promise.reject(new Error("session data creation is unused here"));
+	}
+	override open(): Promise<never> {
+		return Promise.reject(new Error("session data open is unused here"));
+	}
+}
+
+async function mountSystemPrompt(ctx: Context): Promise<SystemPrompt> {
+	await ctx.plugin(PromptShadowSessionData);
+	await ctx.plugin(SessionProjectionRegistry);
+	await ctx.plugin(SystemPrompt, {});
+	const systemPrompt = ctx.get("systemPrompt");
+	if (systemPrompt === undefined) throw new Error("the system-prompt service is missing");
+	return systemPrompt;
+}
 
 /**
  * The review child has no memory tools, so a memory plugin's system-prompt
@@ -15,9 +37,7 @@ import { shadowPromptSections } from "../src/policy/prompt-shadow.ts";
 describe("review child guide shadow", () => {
 	it("a scoped section replaces the global one of the same name", async () => {
 		const ctx = new Context();
-		await ctx.plugin(SystemPrompt, {});
-		const systemPrompt = ctx.get("systemPrompt");
-		if (systemPrompt === undefined) throw new Error("the system-prompt service is missing");
+		const systemPrompt = await mountSystemPrompt(ctx);
 		// A memory plugin registers its guide globally.
 		systemPrompt.section({ name: "memory:guide", order: 130, text: "GUIDE TEXT" });
 
@@ -41,9 +61,7 @@ describe("review child guide shadow", () => {
 
 	it("shadows the named sections in the caller's scope only", async () => {
 		const ctx = new Context();
-		await ctx.plugin(SystemPrompt, {});
-		const systemPrompt = ctx.get("systemPrompt");
-		if (systemPrompt === undefined) throw new Error("the system-prompt service is missing");
+		const systemPrompt = await mountSystemPrompt(ctx);
 		systemPrompt.section({ name: "memory:guide", order: 130, text: "GUIDE TEXT" });
 
 		const scope = createScope(ctx, { id: "review-child" });
@@ -66,9 +84,7 @@ describe("review child guide shadow", () => {
 
 	it("an empty list shadows nothing", async () => {
 		const ctx = new Context();
-		await ctx.plugin(SystemPrompt, {});
-		const systemPrompt = ctx.get("systemPrompt");
-		if (systemPrompt === undefined) throw new Error("the system-prompt service is missing");
+		const systemPrompt = await mountSystemPrompt(ctx);
 		systemPrompt.section({ name: "memory:guide", order: 130, text: "GUIDE TEXT" });
 
 		const scope = createScope(ctx, { id: "review-child" });

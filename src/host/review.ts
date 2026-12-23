@@ -358,8 +358,7 @@ export async function runReview(
 	try {
 		handle = await ctx.agents.create({
 		sessionId,
-		parentAgent: executor,
-		meta: childSessionMeta(executor, 1, false),
+		meta: childSessionMeta(executor, 1),
 		...(config.model === undefined
 			? {}
 			: {
@@ -389,7 +388,7 @@ export async function runReview(
 					"no system-prompt service in the review child; the shadowed sections would reach the review prompt",
 				);
 			}
-			const visible = childCtx.tools.schemas(childAgent).map((schema) => schema.name);
+			const visible = childCtx.tools.getAll(childAgent).map((tool) => tool.name);
 			const readOnly = selectReviewReadOnlyTools(visible);
 			if (!readOnly.includes("read")) {
 				// Rejecting the setup rolls the creation transaction back, so the

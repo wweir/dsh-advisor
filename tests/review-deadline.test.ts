@@ -65,7 +65,7 @@ function harness(adviseAfterMs?: number) {
 			};
 		},
 		tools: {
-			schemas: (): { name: string }[] => [{ name: "read" }, { name: "grep" }, { name: "glob" }],
+			getAll: (): { name: string }[] => [{ name: "read" }, { name: "grep" }, { name: "glob" }],
 			restrict: (): void => {},
 			register: (tool: { execute: (args: unknown) => Promise<unknown> }): void => {
 				advise = tool.execute;
